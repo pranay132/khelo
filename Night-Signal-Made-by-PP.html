@@ -1,0 +1,109 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#101913"><title>Night Signal · Made by PP</title><style>
+*{box-sizing:border-box}body{margin:0;background:#101913;color:#f0f2df;font:16px/1.5 "Arial",sans-serif}main{max-width:950px;margin:auto;padding:22px}header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:12px}header{border-bottom:1px solid #485044;padding-bottom:16px;font-weight:800;letter-spacing:.11em}small,.meta,label{font: bold .81rem/1.6 monospace;letter-spacing:.08em;color:#c6d2bc}h1,h2,p{margin:0 0 12px}h1,h2{line-height:.94;letter-spacing:-.065em}h1{font-size:clamp(3.7rem,9vw,7rem)}h2{font-size:2.8rem}em{font-style:normal;color:#cdf278}.hero,.card{background:#1a271e;border:1px solid #485044;padding:clamp(18px,4vw,36px);border-radius:18px;margin:18px 0}.hero{position:relative;isolation:isolate;overflow:hidden;min-height:238px}.hero canvas{position:absolute;right:-4%;top:-15%;width:58%;height:130%;z-index:-1;opacity:.68}.hero p{max-width:50%;margin:14px 0 0}.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.grid .card{margin:0}.card p{color:#c6d2bc}button,input{font:inherit;border-radius:9px;padding:13px 16px;width:100%}button{background:#cdf278;color:#142016;border:0;font-weight:750;cursor:pointer;margin-top:9px}button.alt{background:#2b3a2f;color:#ecf4df;border:1px solid #58674f}button:disabled{opacity:.55}input{background:#101a14;color:white;border:1px solid #66775f;margin:5px 0 10px}#note{color:#ffe596;min-height:1.5em;margin:12px 0}footer{border-top:1px solid #485044;padding:12px 0;color:#a4b69e}.radar{display:block;width:min(100%,420px);aspect-ratio:1;margin:auto;background:#111d16;border-radius:50%}.clock{font:bold 2.8rem monospace;color:#cdf278}details{margin:15px 0}summary{cursor:pointer}ul{padding-left:20px}.pair{display:flex;gap:10px}.pair>*{flex:1}@media(max-width:580px){main{padding:14px}.grid{grid-template-columns:1fr}.hero{min-height:205px}.hero canvas{right:-16%;width:76%}.hero p{max-width:66%}.card{margin:12px 0}}
+</style><main><header><span>◉ NIGHT SIGNAL</span><small>MADE BY PP</small></header><div id="screen"></div><p id="note" role="status"></p><footer><small>NIGHT SIGNAL</small><small>MADE BY PP</small></footer></main><script>
+const $=s=>document.querySelector(s),screenEl=$('#screen'),note=$('#note');
+let session=null,state,loc,watch=null,busy=false,lastPing=-1,offset=0,watchError='',lastView='';
+const invite=new URLSearchParams(location.search).get('room')||'';
+function esc(x){return String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c])}
+const act=(id,title,alt=false)=>'<button data-act="'+id+'" class="'+(alt?'alt':'')+'">'+title+'</button>';
+function home(){screenEl.innerHTML='<section class="hero"><canvas id="art"></canvas><small>OUTDOOR GPS GAME</small><h1>NIGHT<br><em>SIGNAL</em></h1><p>Hunt the signal. Or stay hidden until time runs out.</p></section><div class="grid"><section class="card"><h2>Enter the hunt</h2><label>CALL SIGN<input id="name" maxlength="22" autocomplete="nickname" placeholder="Your game name"></label>'+act('create','Create room')+'</section><section class="card"><h2>Join friends</h2><label>ROOM CODE<input id="code" maxlength="8" placeholder="8-character code" value="'+esc(invite)+'"></label>'+act('join','Join room',true)+'</section></div><details><summary>How to play</summary><p>Each player opens this file in a browser with internet. Keep the host phone awake and the game in the foreground. Meet in one open play area, on foot and away from traffic. Start together. Shadows get three minutes to hide. Hunters follow radar pings every three minutes. The 500 m zone shrinks every ten minutes. A Shadow who gets tagged confirms it on their phone. Survive thirty minutes to win.</p></details>';draw($('#art'),[],true)}
+function draw(c,dots,art=false){if(!c)return;c.width=c.height=440;const g=c.getContext('2d'),m=220;g.fillStyle='#15231b';g.fillRect(0,0,440,440);g.strokeStyle='#304434';for(let i=0;i<440;i+=22){g.beginPath();g.moveTo(i,0);g.lineTo(i,440);g.moveTo(0,i);g.lineTo(440,i);g.stroke()}g.fillStyle='#c6ef7414';g.beginPath();g.moveTo(m,m);g.arc(m,m,192,-1.45,-.8);g.fill();g.strokeStyle='#78915c';for(let r of [48,96,144,192]){g.beginPath();g.arc(m,m,r,0,2*Math.PI);g.stroke()}g.fillStyle='#ccdaad';g.font='bold 16px monospace';g.fillText('N',215,21);for(const [x,y,color,label] of (art?[[.43,-.53,'#e4fc82',''],[-.55,.35,'#fa9072','']]:dots)){g.fillStyle=color;g.beginPath();g.arc(m+x*192,m+y*192,7,0,2*Math.PI);g.fill();g.fillText(label,Math.max(8,Math.min(355,m+x*192+10)),m+y*192-7)}}
+const minute=60000, duration=30*minute;
+const code=()=>Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>"ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[n%32]).join("");
+function fail(message){throw new Error(message)}
+function point(v){return Array.isArray(v)&&v.length===2&&v.every(Number.isFinite)&&Math.abs(v[0])<=90&&Math.abs(v[1])<=180}
+function winner(r,t){
+ if(!r.start)return "";
+ if(!r.players.some(p=>p.role==="shadow"&&!p.out))return "Hunters";
+ return t>=r.start+duration?"Shadows":"";
+}
+async function game(db,b){
+ const t=Date.now(), name=String(b.name||"").trim().slice(0,22);
+ await db.prepare("CREATE TABLE IF NOT EXISTS matches (id TEXT PRIMARY KEY, data TEXT NOT NULL, version INTEGER DEFAULT 0, expires INTEGER)").run();
+ await db.prepare("DELETE FROM matches WHERE expires < ?").bind(t).run();
+ const id=b.op==="create"?code():String(b.id||"").toUpperCase();
+ const key=b.op==="create"||b.op==="join"?crypto.randomUUID():b.key;
+ const player=()=>({key,name:name||fail("Enter your call sign."),ready:false});
+ if(b.op==="create"){
+ const r={host:key,players:[player()],start:0,center:null};
+ await db.prepare("INSERT INTO matches(id,data,expires) VALUES(?,?,?)").bind(id,JSON.stringify(r),t+90*minute).run();
+ return {id,key};
+ }
+ for(let attempt=0;attempt<6;attempt++){
+ const row=await db.prepare("SELECT data,version FROM matches WHERE id=?").bind(id).first();
+ if(!row)fail("Room expired or code is incorrect.");
+ const r=JSON.parse(row.data);
+ let p=r.players.find(p=>p.key===key);
+ if(b.op==="join"){
+ if(r.start||r.players.length>=16)fail("Room has started or is full.");
+ if(r.players.some(p=>p.name.toLowerCase()===name.toLowerCase()))fail("Choose another call sign.");
+ p=player();r.players.push(p);
+ }else if(!p)fail("Your room session has ended.");
+ const end=winner(r,t), elapsed=t-r.start, cycle=Math.floor(elapsed/(3*minute));
+ if(b.op==="state"){
+ return {id,host:r.host===key,you:p.name,role:p.role,ready:p.ready,out:p.out,start:r.start,now:t,end,center:end?null:r.center,players:r.players.map(q=>({name:q.name,ready:q.ready,role:q.role,out:q.out,ping:!end&&p.role==="hunter"&&q.role==="shadow"&&!q.out&&q.bucket===cycle?q.ping:null}))};
+ }
+ if(b.op==="ready"){
+ if(r.start||!point(b.loc))fail("A current GPS fix is needed.");
+ p.ready=true;if(r.host===key)r.center=b.loc;
+ }else if(b.op==="start"){
+ if(r.host!==key||r.start||r.players.length<2||!r.players.every(p=>p.ready)||!r.center)fail("At least two players must enable GPS before starting.");
+ const order=[...r.players];for(let i=order.length-1;i>0;i--){const j=crypto.getRandomValues(new Uint32Array(1))[0]%(i+1);[order[i],order[j]]=[order[j],order[i]]}
+ order.forEach((p,i)=>p.role=i<(order.length>=8?2:1)?"hunter":"shadow");r.start=t;
+ }else if(b.op==="ping"){
+ if(!r.start||end||p.out||p.role!=="shadow"||cycle<1||p.bucket===cycle||!point(b.loc))return {ok:true};
+ p.bucket=cycle;p.ping=b.loc;
+ }else if(b.op==="tag"){
+ if(!r.start||end||elapsed<3*minute||p.role!=="shadow")fail("Tag is unavailable.");p.out=true;delete p.ping;
+ }else if(b.op==="leave"){
+ if(r.start){p.out=true;delete p.ping;p.key=crypto.randomUUID();if(!r.players.some(q=>q.role==="hunter"&&!q.out))r.start=t-duration}
+ else {r.players=r.players.filter(q=>q!==p);if(r.host===key){r.host=r.players[0]?.key||"";r.center=null;if(r.players[0])r.players[0].ready=false}}
+ }else if(b.op!=="join")fail("Unknown action.");
+ const changed=await db.prepare("UPDATE matches SET data=?,version=version+1 WHERE id=? AND version=?").bind(JSON.stringify(r),id,row.version).run();
+ if(changed.meta.changes)return b.op==="join"?{id,key}:{ok:true};
+ }
+ fail("Room is busy. Try again.");
+}
+
+// The host phone owns the room while its game is open.
+const rows=new Map();
+const db={prepare(sql){let args;return {bind(...v){args=v;return this},first(){return rows.get(args[0])},run(){
+if(sql.startsWith('INSERT'))rows.set(args[0],{data:args[1],version:0});
+if(sql.startsWith('UPDATE')){const [data,id,version]=args,r=rows.get(id);if(!r||r.version!==version)return {meta:{changes:0}};rows.set(id,{data,version:version+1})}
+return {meta:{changes:1}}}}}};
+let peer=null,connection=null,hosting=false,pending=new Map(),seq=0,loading;
+function library(){if(window.Peer)return Promise.resolve();if(!loading)loading=new Promise((ok,no)=>{const script=document.createElement('script');script.src='https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';script.onload=ok;script.onerror=()=>{loading=null;no(Error('Multiplayer needs internet. Check your connection and try again.'))};document.head.append(script)});return loading}
+function until(obj,event){return new Promise((ok,no)=>{const timeout=setTimeout(()=>no(Error('Connection timed out. Check the room code and host connection.')),15000);obj.once(event,()=>{clearTimeout(timeout);ok()});obj.once('error',()=>{clearTimeout(timeout);no(Error('Could not connect. Check internet and room code.'))})})}
+function clean(){connection?.close();peer?.destroy();connection=null;peer=null;hosting=false;rows.clear();for(const done of pending.values())done({error:'Disconnected.'});pending.clear()}
+async function api(op,extra={}){
+const data={...session,...extra,op};
+if(op==='create'||op==='join'){clean();await library();
+if(op==='create'){const info=await game(db,data);hosting=true;peer=new Peer('night-signal-pp-'+info.id);
+peer.on('connection',c=>{let member=null;c.on('data',async m=>{try{if(!m||!m.data||(!member&&m.data.op!=='join')||(member&&m.data.op==='join')||m.data.op==='create')throw Error('Invalid session.');const value=await game(db,{...m.data,id:info.id,key:member});if(m.data.op==='join')member=value.key;c.send({n:m.n,value})}catch(e){c.send({n:m.n,error:e.message})}})});await until(peer,'open');return info}
+peer=new Peer();await until(peer,'open');connection=peer.connect('night-signal-pp-'+data.id,{reliable:true});connection.on('data',m=>pending.get(m.n)?.(m));await until(connection,'open')}
+if(hosting)return game(db,data);
+if(!connection?.open)throw Error('Host disconnected. Keep the host phone awake and reopen the room if needed.');
+return new Promise((ok,no)=>{const n=++seq;const timeout=setTimeout(()=>{pending.delete(n);no(Error('Host did not respond. Keep the host screen on.'))},12000);pending.set(n,m=>{clearTimeout(timeout);pending.delete(n);m.error?no(Error(m.error)):ok(m.value)});connection.send({n,data})})}
+function stop(){if(watch!==null)navigator.geolocation.clearWatch(watch);watch=null;loc=null}
+function gps(){if(!navigator.geolocation)throw Error('Open in a browser with GPS support.');if(watch!==null)return;watch=navigator.geolocation.watchPosition(p=>{loc={coords:[p.coords.latitude,p.coords.longitude],at:p.timestamp,accuracy:p.coords.accuracy};watchError='';if(state&&!state.start&&!state.ready&&!busy)run('ready');},e=>{watchError=e.code===1?'GPS unavailable. Allow location in the browser settings. If your phone blocks GPS for downloaded files, open an HTTPS-hosted copy.':'Waiting for a GPS fix. Move to an open area and retry.';note.textContent=watchError;stop()},{enableHighAccuracy:true,maximumAge:3000,timeout:18000})}
+function storeSession(s){session=s}async function refresh(){let s=session;if(!s)return;let v=await api('state');if(session!==s)return;state=v;offset=v.now-Date.now();if(v.end||v.out)stop();render();if(!busy&&v.start&&!v.end&&!v.out&&v.role==='shadow'&&fresh()){const bucket=Math.floor((v.now-v.start)/180000);if(bucket>=1&&bucket!==lastPing){await api('ping',{loc:loc.coords});lastPing=bucket}}}
+function fresh(){return loc&&Date.now()-loc.at<30000}
+function render(){let s=state,html='';if(!s)return;
+if(!s.start){html='<section class="card"><small>PRIVATE LOBBY</small><h2>'+esc(s.id)+'</h2>'+act('share','Show join code',true)+'<h3>Players · '+s.players.length+'/16</h3><ul>'+s.players.map(p=>'<li>'+esc(p.name)+' · '+(p.ready?'Ready':'Waiting for GPS')+'</li>').join('')+'</ul><p>Play with people you know. The host sets the zone centre. During the match, hunters see a Shadow’s position once per ping. Keep this tab open.</p>'+(!s.ready?act('gps','Enable GPS & ready up'):'')+(s.host?act('start','Start match'):'<p>Waiting for the host to start.</p>')+'</section>'}
+else if(s.end){html='<section class="hero"><small>MATCH COMPLETE</small><h1>'+s.end+'<br><em>win.</em></h1></section>'+act('exit','Back to home')}
+else{html='<section class="card"><div class="row"><div><small>YOUR ROLE</small><h2>'+esc(s.role)+'</h2></div><span class="clock" id="timer"></span></div><p id="phase"></p><canvas class="radar" aria-label="North-up play zone and GPS pings"></canvas><p id="radarText"></p><p id="gpsInfo"></p>'+(s.out?'<b>You are tagged out.</b>':(!watch?act('gps','Resume GPS'):'')+(s.role==='shadow'&&s.now-s.start>=180000?act('tag','I got tagged',true):''))+'</section>'}
+if(!s.end)html+=act('leave','Leave room',true);if(lastView!==html){screenEl.innerHTML=html;lastView=html}tick()}
+function tick(){const s=state;if(!s||!$('#timer'))return;const elapsed=Math.max(0,Date.now()+offset-s.start),fmt=ms=>{const n=Math.max(0,Math.ceil(ms/1000));return Math.floor(n/60)+':'+String(n%60).padStart(2,'0')},radius=[500,350,200][Math.min(2,Math.floor(elapsed/600000))];$('#timer').textContent=fmt(1800000-elapsed);$('#phase').textContent=elapsed<180000?'Head start · Hunters wait '+fmt(180000-elapsed):'Hunt active · Next ping in '+fmt(180000-elapsed%180000);const dots=[],legend=[];function project(pt){return [(pt[1]-s.center[1])*111320*Math.cos(s.center[0]*Math.PI/180),(s.center[0]-pt[0])*111320]}
+function mark(pt,color,name){const [x,y]=project(pt),d=Math.hypot(x,y),scale=Math.max(d,radius);dots.push([x/scale,y/scale,color,name]);return d}
+const me=fresh()?mark(loc.coords,'#b9ecff','You'):null;for(const p of s.players){if(p.ping){mark(p.ping,'#fc9979',p.name);if(me!==null){const [x,y]=project(p.ping),[a,b]=project(loc.coords);const bearing=(Math.atan2(x-a,b-y)*180/Math.PI+360)%360;legend.push(p.name+' · '+Math.round(Math.hypot(x-a,y-b))+' m '+['N','NE','E','SE','S','SW','W','NW'][Math.round(bearing/45)%8])}}}
+draw($('.radar'),dots);$('#radarText').textContent='Zone '+radius+' m'+(me>radius?' · Outside zone — return to centre':'')+(legend.length?' | '+legend.join(' • '):'');$('#gpsInfo').textContent=s.out?'':watchError||(me===null?'Waiting for current GPS.':'GPS accuracy ±'+Math.round(loc.accuracy)+' m.');}
+async function run(a){if(busy)return;busy=true;note.textContent='';try{
+if(a==='create'||a==='join'){const name=$('#name').value.trim();if(!name)throw Error('Enter your call sign first.');storeSession(await api(a,{name,id:$('#code').value.trim().toUpperCase()}));lastView='';await refresh()}
+else if(a==='gps'){gps();note.textContent='Waiting for GPS…';if(fresh()&&!state.start)await api('ready',{loc:loc.coords})}
+else if(a==='share'){note.textContent='Friends: open the same HTML file, enter your own call sign and room code '+session.id+', then tap Join room.'}
+else if(a==='leave'||a==='exit'){if(a==='leave'){if(!confirm('Leave this room and stop sharing GPS?'))return;await api('leave')}stop();clean();storeSession(null);state=null;lastPing=-1;lastView='';home()}
+else{if(a==='tag'&&!confirm('Confirm you were tagged?'))return;await api(a,a==='ready'?{loc:loc.coords}:{});await refresh()}
+}catch(e){note.textContent=e.message;if(/expired|session has ended/.test(e.message)&&session){stop();storeSession(null);state=null;home()}}finally{busy=false}}
+document.addEventListener('click',e=>{const a=e.target.closest('[data-act]');if(a)run(a.dataset.act)});
+home();if(session)refresh().catch(e=>{note.textContent=e.message;stop();storeSession(null)});setInterval(()=>{if(session&&!busy)refresh().catch(e=>note.textContent=e.message)},3500);setInterval(tick,1000)
+</script></body></html>
